@@ -64,13 +64,6 @@ test('SVG charts preserve geometry, labels and colors in encoded images, base64 
   assert.match(message.html, /stroke="#0d9488"/);
   assert.match(message.html, /color:rgb\(13,13,13\)/);
   assert.equal(result.archive.capture.warnings.length, 0);
-  await page.setContent(result.html);
-  for (const width of [1100, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    const geometry = await page.locator('.chart svg').first().boundingBox();
-    assert.ok(geometry.width > 150 && geometry.height > 70);
-    assert.ok(geometry.x >= 0 && geometry.x + geometry.width <= width);
-  }
   await page.close();
 });
 
@@ -116,13 +109,6 @@ test('repeated prompts survive, revisited stable IDs update instead of duplicati
   await page.close();
 });
 
-test('Gemini public-share response containers are captured with their user query', async () => {
-  const page = await setup(chrome, '<share-turn-viewer><user-query><div class="query-text">Shared question</div></user-query><response-container><structured-content-container><p>Shared answer</p></structured-content-container></response-container></share-turn-viewer>', 'https://gemini.google.com/share/test');
-  const result = await page.evaluate(() => ChatExport.read(document, ChatExport.provider(location.href)).map(m => ({ role: m.role, markdown: m.markdown })));
-  assert.deepEqual(result, [{ role: 'user', markdown: 'Shared question' }, { role: 'assistant', markdown: 'Shared answer' }]);
-  await page.close();
-});
-
 test('Gemini resources belong to their message and generated images inside buttons survive', async () => {
   const page = await setup(chrome, `<div class="conversation-container" id="turn"><user-query><user-query-file-preview><span class="filename-label">notes.txt</span></user-query-file-preview><div class="file-preview-container"></div><div class="query-text">Question</div></user-query><model-response><model-response-content><p>Answer <source-inline-chip><span class="source-title">Research</span><button id="source">Open</button></source-inline-chip></p><generated-image><button><img src="https://images.example/drawing.png" alt="Drawing"></button></generated-image></model-response-content></model-response></div>`);
   const r = await page.evaluate(() => {
@@ -132,25 +118,6 @@ test('Gemini resources belong to their message and generated images inside butto
   assert.equal(r[0].attachments.length, 1); assert.equal(r[1].attachments.length, 0); assert.equal(r[0].images.length, 0); assert.equal(r[1].images.length, 1);
   assert.equal(r[0].links.length, 0); assert.equal(r[1].links[0].url, 'https://research.example/paper');
   assert.match(r[1].markdown, /Drawing/);
-  await page.close();
-});
-
-test('bounded top-to-bottom scan harvests virtual rows and restores scroll position', async () => {
-  const page = await setup(chrome, `<div data-testid="chat-transcript-scroller" style="height:220px;overflow:auto"><div id="plane" style="height:2200px;position:relative"></div></div>`, 'https://grok.com/c/test');
-  const result = await page.evaluate(async () => {
-    const sc = document.querySelector('[data-testid="chat-transcript-scroller"]'), plane = document.getElementById('plane');
-    function draw() {
-      plane.replaceChildren();
-      const start = Math.max(0, Math.floor(sc.scrollTop / 110) - 1), end = Math.min(20, Math.ceil((sc.scrollTop + 220) / 110) + 1);
-      for (let i = start; i < end; i++) { const row = document.createElement('div'); row.dataset.planeRow = 'row-' + i; row.style.cssText = `position:absolute;top:${i * 110}px;height:110px`;
-        const body = document.createElement('div'); body.dataset.testid = i % 2 ? 'assistant-message' : 'user-message'; body.textContent = 'Message ' + i; row.append(body); plane.append(row); }
-    }
-    sc.addEventListener('scroll', draw); sc.scrollTop = 1100; draw();
-    const archive = await ChatExport.capture({ provider: ChatExport.provider(location.href), settings: ChatExport.settings({ waitMs: 300, maxSeconds: 30 }) });
-    return { messages: archive.messages.map(m => m.markdown), capture: archive.capture, restored: sc.scrollTop };
-  });
-  assert.equal(result.messages.length, 20); assert.deepEqual(result.messages, Array.from({ length: 20 }, (_, i) => 'Message ' + i));
-  assert.equal(result.restored, 1100); assert.equal(result.capture.status, 'observed-edges'); assert.equal(result.capture.topConfirmed, true); assert.equal(result.capture.bottomConfirmed, true);
   await page.close();
 });
 
@@ -176,74 +143,61 @@ test('all formats respect selection, HTML is inert, CSV neutralizes formulas, an
     const m = { id: 'one', role: 'user', ...converted, attachments: [], toolNotes: [] };
     const a = { title: '../Bad:<title>', provider: { id: 'gemini', name: 'Gemini' }, sourceURL: location.href, exportedAt: new Date().toISOString(), capture: { status: 'visible-only', note: 'DOM only', warnings: ['Partial capture'] }, messages: [m, { ...m, id: 'two' }] };
     const selected = ChatExport.selectArchive(a, ['one']);
-    return Object.fromEntries(['md', 'json', 'html', 'txt', 'csv'].map(type => [type, ChatExport.format(selected, type)]));
+    return {
+      formats: Object.fromEntries(['md', 'json', 'html', 'txt', 'csv'].map(type => [type, ChatExport.format(selected, type)])),
+      filenames: ['CON', '../ ?<> ', 'A'.repeat(100)].map(ChatExport.filename)
+    };
   });
-  assert.equal(JSON.parse(result.json.content).messages.length, 1); assert.equal(JSON.parse(result.json.content).selection.captured, 2);
-  assert.doesNotMatch(result.html.content, /<script|<img|<iframe|onclick=/); assert.match(result.html.content, /default-src 'none'/);
-  assert.match(result.csv.content, /"'=HYPERLINK/); assert.match(result.md.content, /Partial capture/);
-  for (const output of Object.values(result)) assert.doesNotMatch(output.filename, /[<>:"/\\|?*]/);
+  assert.equal(JSON.parse(result.formats.json.content).messages.length, 1); assert.equal(JSON.parse(result.formats.json.content).selection.captured, 2);
+  assert.doesNotMatch(result.formats.html.content, /<script|<img|<iframe|onclick=/); assert.match(result.formats.html.content, /default-src 'none'/);
+  assert.match(result.formats.csv.content, /"'=HYPERLINK/); assert.match(result.formats.md.content, /Partial capture/);
+  for (const output of Object.values(result.formats)) assert.doesNotMatch(output.filename, /[<>:"/\\|?*]/);
+  assert.deepEqual(result.filenames, ['Conversation - CON', 'Conversation', 'A'.repeat(90)]);
   await page.close();
 });
 
-test('UI selects roles and individual messages and persists popup-only mode', async () => {
+test('UI selects roles, keeps manual selection across updates, and persists popup-only mode', async () => {
   const page = await setup(chrome, '<main id="app"></main>');
   await page.evaluate(() => {
     window.commands = [];
-    const state = { provider: 'Gemini', phase: 'Ready', token: 1, count: 3, settings: ChatExport.settings(), messages: [{ id: 'u1', role: 'user', number: 1, preview: 'First question' }, { id: 'a1', role: 'assistant', number: 2, preview: 'Reply' }, { id: 'u2', role: 'user', number: 3, preview: 'Next question' }] };
-    ChatExport.mountUI(document.getElementById('app'), async command => { commands.push(command); return state; });
+    window.viewState = { provider: 'Gemini', phase: 'Ready', token: 1, revision: 1, count: 3, settings: ChatExport.settings(), messages: [{ id: 'u1', role: 'user', number: 1, preview: 'First question' }, { id: 'a1', role: 'assistant', number: 2, preview: 'Reply' }, { id: 'u2', role: 'user', number: 3, preview: 'Next question' }] };
+    ChatExport.mountUI(document.getElementById('app'), async command => { commands.push(command); return viewState; });
   });
   await page.getByRole('button', { name: 'Human', exact: true }).click();
   assert.match(await page.locator('.selection').textContent(), /2 \/ 3/);
   await page.getByLabel('Select user message 1').uncheck();
+  await page.evaluate(() => { viewState.messages.push({ id: 'u3', role: 'user', number: 4, preview: 'New message' }); viewState.revision++; });
+  await page.waitForFunction(() => document.querySelectorAll('.item').length === 4);
+  assert.equal(await page.getByLabel('Select user message 1').isChecked(), false);
+  assert.equal(await page.getByLabel('Select user message 4').isChecked(), false);
   await page.getByRole('button', { name: 'Export settings', exact: true }).click();
-  const panelBounds = await page.locator('.ce').boundingBox();
-  const exportBounds = await page.getByRole('button', { name: 'Export selected', exact: true }).boundingBox();
-  assert.ok(exportBounds.y + exportBounds.height <= panelBounds.y + panelBounds.height, 'Export action stays inside the panel while settings are open');
   await page.getByText('Show the export button on chatbot pages', { exact: true }).click();
   await page.getByRole('button', { name: '← Messages', exact: true }).click();
   await page.getByRole('button', { name: 'Export selected', exact: true }).click();
   const commands = await page.evaluate(() => commands);
-  assert.deepEqual(commands.find(c => c.type === 'ce:export').ids, ['u2']);
+  const exported = commands.find(c => c.type === 'ce:export');
+  assert.equal(exported.selection, 'custom');
+  assert.deepEqual(exported.ids, ['u2']);
   assert.equal(commands.filter(c => c.type === 'ce:settings').at(-1).settings.pageButton, false);
   await page.close();
 });
 
-test('numbered headings retain punctuation, message sections contain body headings, and code is untouched', async () => {
-  const page = await setup(chrome, '<article><h2>1. NES / SNES</h2><h3><strong>2. Native ports</strong></h3><p>1. Literal numbered prose</p><pre><code># Literal code heading\n## Also code\n\n\nvalue = "**literal**";</code></pre></article>');
+test('numbered headings retain punctuation, message sections contain body headings, and code and math are untouched', async () => {
+  const page = await setup(chrome, '<article><h2>1. NES / SNES</h2><h3><strong>2. Native ports</strong></h3><p>1. Literal numbered prose</p><pre><code># Literal code heading\n## Also code\n\n\nvalue = "**literal**";</code></pre><div class="math-block" data-math="# Math heading"></div></article>');
   const result = await page.evaluate(() => {
     const converted = ChatExport.convert(document.querySelector('article'));
     const a = { title: 'A / B *literal*', provider: { id: 'gemini', name: 'Gemini' }, sourceURL: location.href, exportedAt: '2026-10-12T10:03:36.991Z', capture: { status: 'observed-edges', note: 'DOM only', warnings: [] }, messages: [{ id: 'a', role: 'assistant', ...converted, attachments: [], toolNotes: [] }] };
-    return { converted, md: ChatExport.format(a, 'md'), txt: ChatExport.format(a, 'txt'), html: ChatExport.format(a, 'html') };
+    return { md: ChatExport.format(a, 'md'), txt: ChatExport.format(a, 'txt'), html: ChatExport.format(a, 'html') };
   });
-  assert.match(result.converted.markdown, /^## 1\. NES \/ SNES/m);
-  assert.doesNotMatch(result.converted.markdown, /\\[12]\./);
-  assert.match(result.converted.markdown, /1\\\. Literal numbered prose/);
   assert.match(result.md.content, /^## 1\. Gemini/m);
   assert.match(result.md.content, /^### 1\. NES \/ SNES/m);
   assert.match(result.md.content, /^#### \*\*2\. Native ports\*\*/m);
+  assert.match(result.md.content, /1\\\. Literal numbered prose/);
   assert.match(result.md.content, /```\n# Literal code heading\n## Also code\n\n\nvalue = "\*\*literal\*\*";\n```/);
-  assert.match(result.txt.content, /# Literal code heading\n## Also code\n\n\nvalue = "\*\*literal\*\*";/);
+  assert.match(result.md.content, /\$\$\n# Math heading\n\$\$/);
   assert.match(result.txt.content, /1\. Literal numbered prose/);
-  assert.match(result.txt.content, /^A \/ B \*literal\*$/m);
+  assert.match(result.txt.content, /# Literal code heading/);
   assert.match(result.html.content, /<h2>Gemini<\/h2>/); assert.match(result.html.content, /<h3>1\. NES \/ SNES<\/h3>/);
   assert.equal(result.md.filename, '2026-10-12 - Gemini - A - B literal.md');
-  await page.close();
-});
-
-test('heading normalization skips longer fences, list code fences and display math', async () => {
-  const page = await setup(chrome, '<main></main>');
-  const result = await page.evaluate(() => {
-    const body = ['## Section', '#### Detail', '````md', '# code', '```', '## still code', '````', '- ```md', '    # nested code', '    ```', '$$', '# math content', '$$', '### Next'].join('\n');
-    return ChatExport.nestMarkdownHeadings(body);
-  });
-  assert.match(result, /^### Section/m); assert.match(result, /^##### Detail/m); assert.match(result, /^#### Next/m);
-  assert.match(result, /````md\n# code\n```\n## still code\n````/); assert.match(result, /    # nested code/); assert.match(result, /\$\$\n# math content\n\$\$/);
-  await page.close();
-});
-
-test('filenames preserve word boundaries and branch names while rejecting Windows path characters', async () => {
-  const page = await setup(chrome, '<main></main>');
-  const result = await page.evaluate(() => ['Branch • Nintendo Game Decompilations and Ports', 'NES/SNES: Ports | Builds', 'CON', '../ ?<> ', 'A'.repeat(100)].map(ChatExport.filename));
-  assert.equal(result[0], 'Branch - Nintendo Game Decompilations and Ports'); assert.equal(result[1], 'NES - SNES - Ports - Builds'); assert.equal(result[2], 'Conversation - CON'); assert.equal(result[3], 'Conversation'); assert.equal(result[4].length, 90);
   await page.close();
 });

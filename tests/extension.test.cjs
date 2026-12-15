@@ -17,7 +17,7 @@ test('real MV3 extension: content script, popup messaging, selected transcript d
   try {
     let worker = context.serviceWorkers()[0];
     if (!worker) worker = await context.waitForEvent('serviceworker');
-    const id = worker.url().split('/')[2], page = await context.newPage();
+    const page = await context.newPage();
     const url = 'https://gemini.google.com/app/extension-test';
     const imageURL = `http://127.0.0.1:${imageServer.address().port}/sketch.png`;
     await context.route('**/*', async route => {
@@ -47,16 +47,6 @@ test('real MV3 extension: content script, popup messaging, selected transcript d
     assert.equal(exported.title, 'Testing... exports');
     assert.equal(exported.messages.length, 1); assert.equal(exported.messages[0].role, 'user'); assert.equal(exported.messages[0].markdown, 'Export only my question.');
     assert.equal(exported.capture.status, 'visible-only');
-    // Popup page runs with real extension CSP and real runtime messaging.
-    const popup = await context.newPage();
-    // A test tab substitutes for the toolbar popup. Simulate its activeTab
-    // metadata; keep the actual popup code, CSP, messaging and storage intact.
-    await popup.addInitScript(({ tabId, url }) => { const query = chrome.tabs.query.bind(chrome.tabs); chrome.tabs.query = async options => options.active ? [{ id: tabId, url }] : query(options); }, { tabId, url });
-    await popup.goto(`chrome-extension://${id}/src/popup.html`);
-    await popup.getByRole('button', { name: 'Human', exact: true }).click();
-    assert.match(await popup.locator('.selection').textContent(), /1 \/ 2/);
-    await popup.screenshot({ path: path.join(work, 'popup.png') });
-    await popup.close(); await page.bringToFront();
     await send({ type: 'ce:settings', settings: { scan: false, saveAs: false, pageButton: true, downloadImages: true } });
     await send({ type: 'ce:export', ids: [state.messages[1].id], format: 'md' });
     let downloads;

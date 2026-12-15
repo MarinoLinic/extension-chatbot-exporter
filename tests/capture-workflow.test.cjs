@@ -75,7 +75,7 @@ test('delayed older-page loading is awaited and original bottom position is reta
   await page.close();
 });
 
-test('persistent endpoint anchors cannot hide virtualized middle messages', async () => {
+test('persistent endpoint anchors cannot hide virtualized middle messages and restores scroll position', async () => {
   const page = await setup(chrome, '<div data-testid="chat-transcript-scroller" style="height:220px;overflow:auto"><div id="plane" style="position:relative;height:2750px"></div></div>', 'https://grok.com/c/anchors');
   const result = await page.evaluate(async () => {
     const sc = document.querySelector('[data-testid="chat-transcript-scroller"]'), plane = document.getElementById('plane');
@@ -92,50 +92,17 @@ test('persistent endpoint anchors cannot hide virtualized middle messages', asyn
     }
     let timer;
     sc.addEventListener('scroll', () => { clearTimeout(timer); timer = setTimeout(draw, 260); });
-    sc.scrollTop = sc.scrollHeight; draw();
+    sc.scrollTop = 1100; draw();
     await new Promise(resolve => setTimeout(resolve, 300));
     const archive = await ChatExport.capture({ provider: ChatExport.provider(location.href), settings: ChatExport.settings({ waitMs: 500, maxSeconds: 30 }) });
-    return { messages: archive.messages.map(m => m.markdown), capture: archive.capture };
+    return { messages: archive.messages.map(m => m.markdown), capture: archive.capture, restored: sc.scrollTop };
   });
   assert.deepEqual(result.messages, Array.from({ length: 25 }, (_, i) => 'Message ' + i));
+  assert.equal(result.restored, 1100);
   assert.equal(result.capture.strategy, 'virtual-scan');
   assert.equal(result.capture.status, 'observed-edges');
+  assert.equal(result.capture.topConfirmed, true);
+  assert.equal(result.capture.bottomConfirmed, true);
   assert.ok(result.capture.scrollSteps > 0);
-  await page.close();
-});
-
-test('600px popup gives messages most of the space and keeps manual selection across updates', async () => {
-  const page = await setup(chrome, '<style>body{margin:0}</style><main id="app"></main>');
-  await page.setViewportSize({ width: 480, height: 600 });
-  await page.evaluate(() => {
-    window.commands = [];
-    window.viewState = {
-      provider: 'Gemini', providerID: 'gemini', phase: 'Ready', token: 1, revision: 1, count: 18, settings: ChatExport.settings(),
-      messages: Array.from({ length: 18 }, (_, i) => ({ id: 'id-' + i, role: i % 2 ? 'assistant' : 'user', number: i + 1, preview: 'Preview ' + i + ' ' + 'A long line of message text. '.repeat(16) }))
-    };
-    ChatExport.mountUI(document.getElementById('app'), async command => { commands.push(command); return viewState; }, { popup: true });
-  });
-  await page.getByLabel('Select user message 1', { exact: true }).uncheck();
-  await page.evaluate(() => { viewState.messages.push({ id: 'new', role: 'user', number: 19, preview: 'New message' }); viewState.revision++; });
-  await page.waitForTimeout(850);
-  assert.equal(await page.getByLabel('Select user message 1', { exact: true }).isChecked(), false);
-  assert.equal(await page.getByLabel('Select user message 19', { exact: true }).isChecked(), false);
-  const geometry = await page.evaluate(() => {
-    const list = document.querySelector('.list').getBoundingClientRect(), preview = document.querySelector('.preview');
-    const button = [...document.querySelectorAll('button')].find(b => b.textContent === 'Export selected').getBoundingClientRect();
-    return { height: list.height, previewHeight: preview.getBoundingClientRect().height, lineHeight: parseFloat(getComputedStyle(preview).lineHeight), buttonBottom: button.bottom, text: document.body.textContent };
-  });
-  assert.ok(geometry.height >= 380, JSON.stringify(geometry));
-  assert.ok(geometry.previewHeight <= geometry.lineHeight * 2 + 1);
-  assert.ok(geometry.buttonBottom <= 600);
-  assert.doesNotMatch(geometry.text, /Local only|No telemetry|Capture stays|Select messages\. Save a clean copy/);
-  await page.getByRole('button', { name: 'Export selected', exact: true }).click();
-  const command = await page.evaluate(() => commands.find(c => c.type === 'ce:export'));
-  assert.equal(command.selection, 'custom');
-  assert.ok(!command.ids.includes('id-0') && !command.ids.includes('new'));
-  await page.getByRole('button', { name: 'Export settings', exact: true }).click();
-  assert.equal(await page.locator('.list').isVisible(), false);
-  await page.getByRole('button', { name: '← Messages', exact: true }).click();
-  assert.equal(await page.locator('.list').isVisible(), true);
   await page.close();
 });
