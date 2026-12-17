@@ -75,6 +75,41 @@ test('delayed older-page loading is awaited and original bottom position is reta
   await page.close();
 });
 
+test('ChatGPT scans transcript spacers even when both endpoints stay mounted', async () => {
+  const page = await setup(chrome, `
+    <div data-app-action-timeline-scroll style="height:200px;overflow:auto">
+      <div style="height:200px" data-message-author-role="user" data-message-id="first">First</div>
+      <div style="height:400px" data-virtualized-turns-below="true"></div>
+      <div style="height:200px" data-message-author-role="assistant" data-message-id="last">Last</div>
+    </div>`, 'https://chatgpt.com/c/transcript');
+  const result = await page.evaluate(async () => {
+    const timeline = document.querySelector('[data-app-action-timeline-scroll]');
+    const spacer = timeline.querySelector('[data-virtualized-turns-below]');
+    timeline.scrollTop = timeline.scrollHeight;
+    timeline.addEventListener('scroll', () => {
+      if (timeline.scrollTop === 0 || !spacer.hasAttribute('data-virtualized-turns-below')) return;
+      if (timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight) return;
+      spacer.removeAttribute('data-virtualized-turns-below');
+      spacer.innerHTML = `<div data-turn-transcript="live">
+        <div data-chatgpt-search-message-ids="prompt" data-user-message-bubble style="height:200px">Voice prompt</div>
+        <div data-chatgpt-selection-message-id="reply" data-markdown-text-style="assistant-message" style="height:200px"><p>Voice reply</p></div>
+      </div>`;
+    });
+    const archive = await ChatExport.capture({ provider: ChatExport.provider(location.href), settings: ChatExport.defaults });
+    return {
+      messages: archive.messages.map(({ role, markdown }) => [role, markdown]),
+      status: archive.capture.status,
+      restored: timeline.scrollTop
+    };
+  });
+  assert.deepEqual(result, {
+    messages: [['user', 'First'], ['user', 'Voice prompt'], ['assistant', 'Voice reply'], ['assistant', 'Last']],
+    status: 'observed-edges',
+    restored: 600
+  });
+  await page.close();
+});
+
 test('persistent endpoint anchors cannot hide virtualized middle messages and restores scroll position', async () => {
   const page = await setup(chrome, '<div data-testid="chat-transcript-scroller" style="height:220px;overflow:auto"><div id="plane" style="position:relative;height:2750px"></div></div>', 'https://grok.com/c/anchors');
   const result = await page.evaluate(async () => {

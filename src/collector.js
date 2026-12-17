@@ -71,7 +71,10 @@
     fingerprint() { return this.revision + ':' + this.items.size; }
   };
   const contentWarning = messages => messages.some(m => m.degraded) ? 'Some message elements could not be fully converted. Available content was kept.' : null;
-  E.virtualTranscript = doc => !!doc.querySelector('[data-plane-row],.ds-virtual-list,[data-testid="transcript-spacer"],.virtual-list-spacer');
+  E.virtualTranscript = (doc, provider) => !!(
+    (provider.virtualEdges && doc.querySelector(provider.scroller)?.querySelector(Object.values(provider.virtualEdges).join(','))) ||
+    doc.querySelector('[data-plane-row],.ds-virtual-list,[data-testid="transcript-spacer"],.virtual-list-spacer')
+  );
   E.transcriptBusy = (doc, sc) => E.generating(doc) || sc.getAttribute('aria-busy') === 'true' || [...sc.querySelectorAll('[aria-busy="true"],[role="progressbar"],mat-progress-spinner,[data-testid="loading-messages"]')].some(el => !el.closest('[data-chat-export-ui]') && !el.hidden && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length);
   E.makeArchive = (doc, provider, messages, capture) => ({
     schema: 'conversation-export/v1', provider: { id: provider.id, name: provider.name },
@@ -80,7 +83,7 @@
     capture: { status: 'visible-only', strategy: 'loaded-dom', topConfirmed: false, bottomConfirmed: false, expectedTotal: null, warnings: [], elapsedMs: 0, note: 'Rendered DOM only. Settled edges do not prove server-side completeness; collapsed or inaccessible content may be absent.', ...capture }, messages
   });
   E.loadedArchive = ({ doc = document, provider, settings, store = new E.MessageStore(), retain = false }) => {
-    const batch = E.read(doc, provider, settings), virtual = E.virtualTranscript(doc);
+    const batch = E.read(doc, provider, settings), virtual = E.virtualTranscript(doc, provider);
     const limited = store.add(batch, { virtual, replace: !virtual && !retain });
     const messages = store.values(), warnings = [];
     const total = batch.reduce((max, m) => Math.max(max, m.expectedTotal || 0), 0) || null;
@@ -101,7 +104,7 @@
   };
   E.capture = async function ({ doc = document, provider, settings, signal, progress = () => {}, store = new E.MessageStore() }) {
     const warnings = new Set(), unresolved = new Set(), sourceURL = doc.URL, started = Date.now(), deadline = started + settings.maxSeconds * 1000;
-    let status = 'observed-edges', strategy = 'retained-dom', topConfirmed = false, bottomConfirmed = false, expectedTotal = null, virtual = E.virtualTranscript(doc), sc, original = 0, originalBehavior = '', steps = 0, wasAtBottom = false, anchor = null;
+    let status = 'observed-edges', strategy = 'retained-dom', topConfirmed = false, bottomConfirmed = false, expectedTotal = null, virtual = false, sc, original = 0, originalBehavior = '', steps = 0, wasAtBottom = false, anchor = null;
     const check = () => {
       if (signal?.aborted) throw new Error('Capture cancelled.');
       if (doc.URL !== sourceURL) throw new Error('Conversation changed.');
@@ -110,6 +113,7 @@
       if (doc.visibilityState === 'hidden') throw new Error('Chat tab is hidden; capture is partial. Keep it selected while loading history.');
     };
     const read = () => {
+      virtual ||= E.virtualTranscript(doc, provider);
       const batch = E.read(doc, provider, settings);
       const numeric = batch.every(m => Number.isFinite(m.index));
       if (numeric) batch.sort((a, b) => a.index - b.index);
@@ -124,6 +128,7 @@
     const retain = batch => { if (store.add(batch, { virtual })) throw new Error(limitWarning); };
     const signature = batch => E.hash(JSON.stringify(describe(batch)));
     const retained = (before, after) => { const map = new Map(after.map(m => [m.id, m])); return before.length > 0 && before.every(m => !m.placeholder && map.get(m.id)?.digest === m.digest); };
+    const hasUnrenderedEdge = direction => provider.virtualEdges && sc.querySelector(provider.virtualEdges[direction]);
     const wait = async (boundary = false) => {
       // Boundaries receive a longer quiet window for delayed older-page loads.
       // Ordinary virtual viewports advance as soon as rendering actually settles.
@@ -150,7 +155,7 @@
         const current = sc.scrollHeight + ':' + signature(batch);
         progress({ phase: direction === 'top' ? 'Checking beginning' : 'Checking end', count: store.items.size });
         stable = here && current === previous && !E.transcriptBusy(doc, sc) ? stable + 1 : 0;
-        if (stable >= 2) return batch;
+        if (stable >= 2) return hasUnrenderedEdge(direction) ? null : batch;
         previous = current;
       }
       return null;
@@ -159,7 +164,7 @@
       if (!virtual) return true;
       const bounds = sc === doc.scrollingElement ? { top: 0, bottom: doc.defaultView.innerHeight } : sc.getBoundingClientRect();
       const target = Math.min(bounds.bottom, bounds.top + sc.clientHeight) - Math.min(55, sc.clientHeight * .14);
-      if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 3 && batch.length && !batch.some(m => m.placeholder)) return batch.some(m => { const r = m.row.getBoundingClientRect(); return r.bottom > bounds.top && r.top < bounds.bottom; });
+      if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 3 && batch.length && !batch.some(m => m.placeholder)) return !hasUnrenderedEdge('bottom') && batch.some(m => { const r = m.row.getBoundingClientRect(); return r.bottom > bounds.top && r.top < bounds.bottom; });
       return batch.some(m => { if (m.placeholder || batch.some(other => other.row === m.row && other.placeholder)) return false; const r = (m.row.getBoundingClientRect().height ? m.row : m.node).getBoundingClientRect(); return r.top < target && r.bottom >= target; });
     };
     try {
@@ -183,7 +188,7 @@
         if (canSkip && initialBottom) bottomConfirmed = true;
         else if (canSkip) {
           const topDescription = describe(top), bottom = await edge('bottom'); bottomConfirmed = !!bottom;
-          canSkip = !!bottom && !bottom.some(m => m.placeholder) && retained(topDescription, describe(bottom));
+          canSkip = !virtual && !!bottom && !bottom.some(m => m.placeholder) && retained(topDescription, describe(bottom));
         }
         if (!canSkip) {
           // Retaining only endpoint anchors is insufficient when middle rows unmount.

@@ -2,7 +2,14 @@
   'use strict';
   const E = globalThis.ChatExport;
   const providers = [
-    { id: 'chatgpt', name: 'ChatGPT', hosts: ['chatgpt.com', 'chat.openai.com'], selector: '[data-message-author-role]', fallback: '[data-user-message-bubble],.bg-user-message,[data-markdown-text-style="assistant-message"],[class*="MarkdownRoot"]' },
+    {
+      id: 'chatgpt', name: 'ChatGPT', hosts: ['chatgpt.com', 'chat.openai.com'],
+      selector: '[data-message-author-role]',
+      supplement: '[data-turn-transcript] [data-user-message-bubble],[data-turn-transcript] [data-markdown-text-style="assistant-message"]',
+      fallback: '[data-user-message-bubble],.bg-user-message,[data-markdown-text-style="assistant-message"],[class*="MarkdownRoot"]',
+      scroller: '[data-app-action-timeline-scroll]',
+      virtualEdges: { top: '[data-virtualized-turns-above="true"]', bottom: '[data-virtualized-turns-below="true"]' }
+    },
     { id: 'claude', name: 'Claude', hosts: ['claude.ai'], selector: '[data-testid="user-message"],[data-testid="assistant-message"]', scroller: '[data-testid="chat-scroll-container"]' },
     { id: 'gemini', name: 'Gemini', hosts: ['gemini.google.com'], selector: 'user-query,model-response,share-turn-viewer response-container', scroller: '#chat-history' },
     { id: 'studio', name: 'Google AI Studio', hosts: ['aistudio.google.com'], selector: 'ms-chat-turn', scroller: 'ms-autoscroll-container' },
@@ -20,6 +27,7 @@
   E.read = function (doc, provider, settings = E.defaults) {
     let nodes = [...doc.querySelectorAll(provider.selector)];
     if (!nodes.length && provider.fallback) nodes = [...doc.querySelectorAll(provider.fallback)];
+    else if (provider.supplement) nodes = [...doc.querySelectorAll(provider.selector + ',' + provider.supplement)];
     const candidates = new Set(nodes);
     nodes = nodes.filter(node => {
       if (node.closest('[data-chat-export-ui]')) return false;
