@@ -106,7 +106,7 @@ A Markdown viewer may contact image hosts when rendering URL images. SVG charts 
 
 ChatGPT's styled cards, columns, badges and CSS layouts are converted to the reader's text, headings and tables. Their original page styling is simplified.
 
-ChatGPT voice conversations can be exported from their rendered text transcripts. The exporter can scroll the conversation timeline to load additional turns. Voice audio is outside the transcript export.
+ChatGPT voice conversations can be exported from their rendered text transcripts. The exporter scrolls the conversation timeline by turn, including turns with several message bubbles. Voice audio is outside the transcript export.
 
 ## Capture settings and limits
 

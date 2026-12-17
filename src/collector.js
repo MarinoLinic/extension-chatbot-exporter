@@ -164,8 +164,19 @@
       if (!virtual) return true;
       const bounds = sc === doc.scrollingElement ? { top: 0, bottom: doc.defaultView.innerHeight } : sc.getBoundingClientRect();
       const target = Math.min(bounds.bottom, bounds.top + sc.clientHeight) - Math.min(55, sc.clientHeight * .14);
-      if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 3 && batch.length && !batch.some(m => m.placeholder)) return !hasUnrenderedEdge('bottom') && batch.some(m => { const r = m.row.getBoundingClientRect(); return r.bottom > bounds.top && r.top < bounds.bottom; });
-      return batch.some(m => { if (m.placeholder || batch.some(other => other.row === m.row && other.placeholder)) return false; const r = (m.row.getBoundingClientRect().height ? m.row : m.node).getBoundingClientRect(); return r.top < target && r.bottom >= target; });
+      if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 3) {
+        if (hasUnrenderedEdge('bottom')) return false;
+        if (provider.virtualEdges || !batch.some(m => m.placeholder)) {
+          return batch.some(m => { const r = m.row.getBoundingClientRect(); return r.bottom > bounds.top && r.top < bounds.bottom; });
+        }
+      }
+      return batch.some(m => {
+        // Explicit spacers distinguish unmounted turns from mounted turns with empty messages.
+        if (!provider.virtualEdges && (m.placeholder || batch.some(other => other.row === m.row && other.placeholder))) return false;
+        const rowBounds = m.row.getBoundingClientRect();
+        const r = rowBounds.height ? rowBounds : m.node.getBoundingClientRect();
+        return r.top < target && r.bottom >= target;
+      });
     };
     try {
       check(); const initial = read();

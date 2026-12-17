@@ -40,7 +40,8 @@
         case 'chatgpt':
           role = node.getAttribute('data-message-author-role') || (node.matches('[data-user-message-bubble],.bg-user-message') ? 'user' : 'assistant');
           body = node.querySelector('.markdown,[data-markdown-text-style="assistant-message"],.whitespace-pre-wrap') || node;
-          row = node.closest('[data-chatgpt-search-unit-key],[data-testid^="conversation-turn"],article') || node;
+          row = node.closest('[data-virtualized-turn],[data-turn-key]') ||
+            node.closest('[data-chatgpt-search-unit-key],[data-testid^="conversation-turn"],article') || node;
           break;
         case 'claude':
           role = node.getAttribute('data-testid') === 'user-message' ? 'user' : 'assistant';
@@ -90,9 +91,17 @@
       const extraImages = [...resourceRoot.querySelectorAll('img')].filter(el => !body.contains(el)).flatMap(el => E.convert(el, { base: doc.URL }).images);
       const toolNotes = [...resourceRoot.querySelectorAll('[data-testid="tool-status-pill"],.tool-call,.tool-result,.model-error')].map(text).filter(Boolean);
       let stableID = null, index = null;
+      if (provider.id === 'chatgpt') {
+        const turnKey = node.closest('[data-turn-key]')?.getAttribute('data-turn-key');
+        const transcriptKey = node.closest('[data-transcript-key]')?.getAttribute('data-transcript-key');
+        if (turnKey && /^(user|assistant)-message-/.test(transcriptKey || '')) {
+          stableID = 'transcript:' + JSON.stringify([turnKey, transcriptKey]);
+        }
+      }
       // The closest ChatGPT search key can repeat across different prompts.
       // Prefer the message ID carried by the enclosing search unit.
       for (const [attr, selector] of keySelectors) {
+        if (stableID) break;
         const value = (node.closest(selector) || row.closest(selector))?.getAttribute(attr)?.trim();
         if (!value) continue;
         stableID = attr + ':' + value;

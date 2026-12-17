@@ -78,7 +78,9 @@ test('delayed older-page loading is awaited and original bottom position is reta
 test('ChatGPT scans transcript spacers even when both endpoints stay mounted', async () => {
   const page = await setup(chrome, `
     <div data-app-action-timeline-scroll style="height:200px;overflow:auto">
-      <div style="height:200px" data-message-author-role="user" data-message-id="first">First</div>
+      <div style="height:200px" data-turn-key="first">
+        <div data-message-author-role="user" data-message-id="first">First</div>
+      </div>
       <div style="height:400px" data-virtualized-turns-below="true"></div>
       <div style="height:200px" data-message-author-role="assistant" data-message-id="last">Last</div>
     </div>`, 'https://chatgpt.com/c/transcript');
@@ -87,24 +89,36 @@ test('ChatGPT scans transcript spacers even when both endpoints stay mounted', a
     const spacer = timeline.querySelector('[data-virtualized-turns-below]');
     timeline.scrollTop = timeline.scrollHeight;
     timeline.addEventListener('scroll', () => {
+      if (timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight) {
+        timeline.querySelector('[data-markdown-text-style]')?.setAttribute('data-chatgpt-selection-message-id', 'final-reply');
+        return;
+      }
       if (timeline.scrollTop === 0 || !spacer.hasAttribute('data-virtualized-turns-below')) return;
-      if (timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight) return;
       spacer.removeAttribute('data-virtualized-turns-below');
-      spacer.innerHTML = `<div data-turn-transcript="live">
-        <div data-chatgpt-search-message-ids="prompt" data-user-message-bubble style="height:200px">Voice prompt</div>
-        <div data-chatgpt-selection-message-id="reply" data-markdown-text-style="assistant-message" style="height:200px"><p>Voice reply</p></div>
+      spacer.innerHTML = `<div data-turn-key="voice" data-turn-transcript="live" style="height:400px">
+        <div data-transcript-key="user-message-0" style="height:200px">
+          <div data-chatgpt-search-message-ids="prompt" data-user-message-bubble>Voice prompt</div>
+        </div>
+        <div data-transcript-key="assistant-message-0">
+          <div data-chatgpt-search-message-ids="reply" data-markdown-text-style="assistant-message"><p>Voice reply</p></div>
+        </div>
+        <div data-transcript-key="assistant-message-1">
+          <div data-markdown-text-style="assistant-message"></div>
+        </div>
       </div>`;
     });
     const archive = await ChatExport.capture({ provider: ChatExport.provider(location.href), settings: ChatExport.defaults });
     return {
       messages: archive.messages.map(({ role, markdown }) => [role, markdown]),
       status: archive.capture.status,
+      warnings: archive.capture.warnings,
       restored: timeline.scrollTop
     };
   });
   assert.deepEqual(result, {
     messages: [['user', 'First'], ['user', 'Voice prompt'], ['assistant', 'Voice reply'], ['assistant', 'Last']],
-    status: 'observed-edges',
+    status: 'partial',
+    warnings: ['1 placeholders had no rendered content.'],
     restored: 600
   });
   await page.close();
