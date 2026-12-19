@@ -62,7 +62,7 @@
       this.lastBatch = accepted;
       return limited;
     }
-    beginScan() { this.order = []; this.ordered.clear(); this.lastBatch = null; this.gaps = false; }
+    beginScan() { this.order = []; this.ordered.clear(); this.lastBatch = null; this.gaps = false; this.revision++; }
     values() {
       let items = [...this.order, ...[...this.items.keys()].filter(id => !this.ordered.has(id))].map(id => this.items.get(id)).filter(Boolean);
       if (items.length && items.every(m => Number.isFinite(m.index))) items.sort((a, b) => a.index - b.index);
@@ -72,7 +72,7 @@
   };
   const contentWarning = messages => messages.some(m => m.degraded) ? 'Some message elements could not be fully converted. Available content was kept.' : null;
   E.virtualTranscript = (doc, provider) => !!(
-    (provider.virtualEdges && doc.querySelector(provider.scroller)?.querySelector(Object.values(provider.virtualEdges).join(','))) ||
+    (provider.virtualRow && doc.querySelector(provider.scroller)?.querySelector([provider.virtualRow, ...Object.values(provider.virtualEdges)].join(','))) ||
     doc.querySelector('[data-plane-row],.ds-virtual-list,[data-testid="transcript-spacer"],.virtual-list-spacer')
   );
   E.transcriptBusy = (doc, sc) => E.generating(doc) || sc.getAttribute('aria-busy') === 'true' || [...sc.querySelectorAll('[aria-busy="true"],[role="progressbar"],mat-progress-spinner,[data-testid="loading-messages"]')].some(el => !el.closest('[data-chat-export-ui]') && !el.hidden && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length);
@@ -88,7 +88,7 @@
     const messages = store.values(), warnings = [];
     const total = batch.reduce((max, m) => Math.max(max, m.expectedTotal || 0), 0) || null;
     const placeholders = batch.filter(m => m.placeholder).length;
-    if (placeholders) warnings.push(`${placeholders} messages had no rendered content.`);
+    if (placeholders) warnings.push(`${placeholders} message${placeholders === 1 ? '' : 's'} had no rendered content.`);
     if (total && total !== messages.length) warnings.push(`The page reports ${total} messages; ${messages.length} were collected.`);
     if (limited) warnings.push(limitWarning);
     const conversion = contentWarning(messages); if (conversion) warnings.push(conversion);
@@ -132,7 +132,7 @@
     const wait = async (boundary = false) => {
       // Boundaries receive a longer quiet window for delayed older-page loads.
       // Ordinary virtual viewports advance as soon as rendering actually settles.
-      const minimum = boundary ? Math.max(650, settings.waitMs) : 110;
+      const minimum = boundary ? Math.max(650, settings.waitMs) : provider.virtualRow ? 250 : 110;
       const maximum = boundary ? Math.max(minimum * 2, 1500) : Math.max(300, settings.waitMs);
       const t = Date.now(); let changed = t;
       const Observer = doc.defaultView.MutationObserver;
@@ -164,7 +164,22 @@
       if (!virtual) return true;
       const bounds = sc === doc.scrollingElement ? { top: 0, bottom: doc.defaultView.innerHeight } : sc.getBoundingClientRect();
       const target = Math.min(bounds.bottom, bounds.top + sc.clientHeight) - Math.min(55, sc.clientHeight * .14);
-      if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 3) {
+      const bottom = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 3;
+      if (provider.virtualRow && batch.length) {
+        // ChatGPT sizes the outer slots independently of the bubbles. A slot can
+        // contain an empty turn, and the composer can extend past the last slot.
+        const slots = sc.querySelectorAll(provider.virtualRow);
+        if (slots.length) {
+          const first = slots[0].getBoundingClientRect();
+          const last = slots[slots.length - 1].getBoundingClientRect();
+          const more = hasUnrenderedEdge('bottom');
+          if (bottom && more) return false;
+          if (last.height && first.top < bounds.bottom && last.bottom > bounds.top) {
+            return !more || last.bottom >= target;
+          }
+        }
+      }
+      if (bottom) {
         if (hasUnrenderedEdge('bottom')) return false;
         if (provider.virtualEdges || !batch.some(m => m.placeholder)) {
           return batch.some(m => { const r = m.row.getBoundingClientRect(); return r.bottom > bounds.top && r.top < bounds.bottom; });
@@ -209,15 +224,23 @@
           for (let step = 0; step < 3000; step++) {
             check(); const batch = read();
             retain(batch);
-            if (!viewportReady(batch)) { await wait(); if (++stalls >= 12) throw new Error('A message viewport did not render; capture is partial.'); continue; }
-            stalls = 0;
             const bottom = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 3;
+            if (!viewportReady(batch)) {
+              if (++stalls < 12) { await wait(); continue; }
+              if (!provider.virtualRow || bottom || !batch.length) throw new Error('A message viewport did not render; capture is partial.');
+              warnings.add('A section of the timeline did not render fully. Some messages may be missing.');
+            }
+            stalls = 0;
             const current = sc.scrollHeight + ':' + signature(batch);
             stable = bottom && current === previous && !E.transcriptBusy(doc, sc) ? stable + 1 : 0; previous = current;
             progress({ phase: 'Loading messages', count: store.items.size, percent: Math.min(100, Math.round((sc.scrollTop + sc.clientHeight) / Math.max(1, sc.scrollHeight) * 100)) });
             if (stable >= 2) { bottomConfirmed = true; break; }
             if (bottom) await wait(true);
-            else {
+            else if (provider.virtualRow) {
+              sc.scrollTop += Math.max(1, Math.floor(sc.clientHeight * 0.6));
+              steps++;
+              await wait();
+            } else {
               const bounds = sc === doc.scrollingElement ? { top: 0 } : sc.getBoundingClientRect();
               // A fully captured tall row need not be visited in small increments.
               const extent = batch.filter(m => !m.placeholder && !batch.some(other => other.row === m.row && other.placeholder)).map(m => m.row.getBoundingClientRect()).filter(r => r.top < bounds.top + sc.clientHeight && r.bottom > bounds.top + sc.clientHeight * .2).reduce((max, r) => Math.max(max, r.bottom - bounds.top - sc.clientHeight * .2), 0);
@@ -243,7 +266,7 @@
     if (doc.URL !== sourceURL) throw new Error('Conversation changed. The capture was discarded.');
     if (store.unstable) warnings.add('Virtualized messages lack stable IDs; duplicates or omissions are possible.');
     if (store.gaps) warnings.add('Some viewports did not overlap; inspect message ordering and completeness.');
-    if (unresolved.size) warnings.add(`${unresolved.size} placeholders had no rendered content.`);
+    if (unresolved.size) warnings.add(`${unresolved.size} placeholder${unresolved.size === 1 ? '' : 's'} had no rendered content.`);
     if (E.generating(doc)) warnings.add('The last response is still generating.');
     if (expectedTotal && store.items.size !== expectedTotal) warnings.add(`The page reports ${expectedTotal} messages; ${store.items.size} were collected.`);
     const indexed = store.values();

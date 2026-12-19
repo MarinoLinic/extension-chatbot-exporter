@@ -118,9 +118,54 @@ test('ChatGPT scans transcript spacers even when both endpoints stay mounted', a
   assert.deepEqual(result, {
     messages: [['user', 'First'], ['user', 'Voice prompt'], ['assistant', 'Voice reply'], ['assistant', 'Last']],
     status: 'partial',
-    warnings: ['1 placeholders had no rendered content.'],
+    warnings: ['1 placeholder had no rendered content.'],
     restored: 600
   });
+  await page.close();
+});
+
+test('ChatGPT keeps offscreen turns when the final window has no spacer flags', async () => {
+  const page = await setup(chrome, `
+    <main data-app-action-timeline-scroll style="height:240px;overflow:auto;overflow-anchor:none">
+      <div id="timeline" style="height:1200px;position:relative"></div>
+      <footer style="height:140px"></footer>
+    </main>`, 'https://chatgpt.com/c/slots');
+  const result = await page.evaluate(async () => {
+    const scroller = document.querySelector('main');
+    const timeline = document.querySelector('#timeline');
+    function render() {
+      const start = Math.max(0, Math.floor(scroller.scrollTop / 200) - 1);
+      timeline.replaceChildren();
+      for (let i = start; i < Math.min(start + 5, 6); i++) {
+        const slot = document.createElement('div');
+        slot.dataset.virtualizedTurn = '';
+        slot.style.cssText = `position:absolute;top:${200 * i}px;height:188px`;
+        slot.innerHTML = `<div data-turn-key="turn-${i}" data-turn-transcript="live">
+          <div aria-hidden="true"><div data-transcript-key="chatgpt-reasoning-group-0">
+            <div data-markdown-text-style="assistant-message">Collapsed activity</div>
+          </div></div>
+          <div data-transcript-key="assistant-message-0">
+            <div data-markdown-text-style="assistant-message">Answer ${i}</div>
+          </div>
+        </div>`;
+        timeline.append(slot);
+      }
+    }
+    scroller.scrollTop = scroller.scrollHeight;
+    render();
+    scroller.addEventListener('scroll', render);
+    const provider = ChatExport.provider(location.href);
+    const store = new ChatExport.MessageStore();
+    ChatExport.loadedArchive({ provider, store });
+    scroller.scrollTop = 0;
+    render();
+    const loaded = ChatExport.loadedArchive({ provider, store });
+    const archive = await ChatExport.capture({ provider, settings: ChatExport.defaults, store });
+    return { retained: loaded.messages.length, messages: archive.messages.map(m => m.markdown), warnings: archive.capture.warnings };
+  });
+  assert.equal(result.retained, 6);
+  assert.deepEqual(result.messages, Array.from({ length: 6 }, (_, i) => 'Answer ' + i));
+  assert.deepEqual(result.warnings, []);
   await page.close();
 });
 

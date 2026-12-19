@@ -106,7 +106,7 @@ A Markdown viewer may contact image hosts when rendering URL images. SVG charts 
 
 ChatGPT's styled cards, columns, badges and CSS layouts are converted to the reader's text, headings and tables. Their original page styling is simplified.
 
-ChatGPT voice conversations can be exported from their rendered text transcripts. The exporter scrolls the conversation timeline by turn, including turns with several message bubbles. Voice audio is outside the transcript export.
+ChatGPT voice conversations can be exported from their rendered text transcripts. The exporter scrolls through overlapping portions of the timeline and keeps messages as ChatGPT removes earlier turns from the page. Voice audio is outside the transcript export.
 
 ## Capture settings and limits
 
@@ -132,7 +132,7 @@ Capture status is recorded in every format:
 - `visible-only`: only loaded messages were read.
 - `partial`: cancellation, a limit, missing content, a count mismatch or another collection concern.
 
-When a history check is incomplete, **Export selected** still saves the messages it collected. Open the warning above the message list for details. The file includes the capture warning. Use **Load all** to retry the check or **Refresh messages** to reread the page. Settled boundaries and reported totals describe what the page rendered.
+When a history check is incomplete, **Export selected** saves the collected messages and their warnings without repeating the scan if the transcript is unchanged. Open the warning above the message list for details. Use **Load all** to retry the check or **Refresh messages** to reread the page. Settled boundaries and reported totals describe what the page rendered.
 
 The collector stops at 60 boundary checks, 3,000 scan iterations, 10,000 messages, approximately 32 MB of serialized capture data or the configured time limit. A hidden tab stops active history loading because rendering can be throttled. Missing stable IDs, non-overlapping virtualized batches and unrendered placeholders produce warnings.
 

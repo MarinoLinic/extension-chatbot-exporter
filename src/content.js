@@ -5,6 +5,8 @@
   E.contentInstalled = true;
   let settings = E.settings(), archive = null, store = new E.MessageStore(), controller = null, route = location.href, token = 0, dirty = true, checkedRevision = -1, observer, observerRoot, observerScope, operation = 0;
   let state = { phase: 'Ready', running: false, downloading: false, count: 0 }, buttonHost, panelHost, panel;
+  // The store changes during a scan while the panel still shows the previous archive.
+  let archiveRevision = 0;
   const provider = () => E.provider(location.href);
   const settingsReady = chrome.storage.local.get('settings').catch(() => ({})).then(result => { settings = E.settings(result.settings); updateButton(); });
   function routeCheck() {
@@ -40,14 +42,14 @@
     if (busy && previous?.capture.status !== 'partial') checkedRevision = -1;
     if (checkedRevision === store.revision && previous && !fresh.capture.warnings.some(w => !previous.capture.warnings.includes(w))) fresh.capture = previous.capture;
     else checkedRevision = fresh.capture.status === 'reported-total' ? store.revision : -1;
-    archive = fresh; dirty = false; state.count = archive.messages.length;
+    archive = fresh; archiveRevision = store.revision; dirty = false; state.count = archive.messages.length;
     if (!['Cancelled', 'Stopped'].includes(state.phase)) state.phase = state.count ? 'Ready' : 'No messages yet';
     watch();
   }
   function snapshot() {
     refreshLoaded();
     const p = provider();
-    return { ...state, provider: p?.name || null, providerID: p?.id || null, generating: E.generating(document), pageBusy: observerScope ? E.transcriptBusy(document, observerScope) : false, settings, token, revision: store.revision, coverage: archive?.capture.status || 'visible-only', expectedTotal: archive?.capture.expectedTotal || null, warnings: archive?.capture.warnings || [], messages: archive?.messages.map((m, i) => ({ id: m.id, role: m.role, number: i + 1, preview: E.preview(m.markdown) })) || [] };
+    return { ...state, provider: p?.name || null, providerID: p?.id || null, generating: E.generating(document), pageBusy: observerScope ? E.transcriptBusy(document, observerScope) : false, settings, token, revision: archiveRevision, coverage: archive?.capture.status || 'visible-only', expectedTotal: archive?.capture.expectedTotal || null, warnings: archive?.capture.warnings || [], messages: archive?.messages.map((m, i) => ({ id: m.id, role: m.role, number: i + 1, preview: E.preview(m.markdown) })) || [] };
   }
   function closePanel() { panel?.dispose(); panelHost?.remove(); panel = panelHost = null; }
   function showPanel() {
@@ -73,7 +75,7 @@
   }
   async function verify() {
     refreshLoaded();
-    if (archive && checkedRevision === store.revision && ['observed-edges', 'reported-total'].includes(archive.capture.status) && !(observerScope && E.transcriptBusy(document, observerScope))) return archive;
+    if (archive && checkedRevision === store.revision && !(observerScope && E.transcriptBusy(document, observerScope))) return archive;
     const p = provider(); if (!p) throw new Error('Open a supported chatbot conversation.');
     const generation = operation, captureStore = store, abort = new AbortController(); controller = abort;
     state.running = true; state.phase = 'Checking history'; state.error = null;
@@ -81,7 +83,8 @@
       const result = await E.capture({ provider: p, settings: { ...settings, scan: true }, store: captureStore, signal: abort.signal, progress: progress => { if (operation === generation) Object.assign(state, progress); } });
       if (generation !== operation || result.sourceURL !== location.href) throw new Error('Conversation changed.');
       if (captureStore !== store) return null;
-      archive = result; checkedRevision = store.revision;
+      archive = result; archiveRevision = store.revision;
+      checkedRevision = abort.signal.aborted ? -1 : store.revision;
       state.count = result.messages.length; state.phase = abort.signal.aborted ? 'Cancelled' : 'Ready'; dirty = true; delete state.percent;
       return abort.signal.aborted ? null : result;
     } finally { if (operation === generation) { state.running = false; controller = null; } }

@@ -8,6 +8,7 @@
       supplement: '[data-turn-transcript] [data-user-message-bubble],[data-turn-transcript] [data-markdown-text-style="assistant-message"]',
       fallback: '[data-user-message-bubble],.bg-user-message,[data-markdown-text-style="assistant-message"],[class*="MarkdownRoot"]',
       scroller: '[data-app-action-timeline-scroll]',
+      virtualRow: '[data-virtualized-turn]',
       virtualEdges: { top: '[data-virtualized-turns-above="true"]', bottom: '[data-virtualized-turns-below="true"]' }
     },
     { id: 'claude', name: 'Claude', hosts: ['claude.ai'], selector: '[data-testid="user-message"],[data-testid="assistant-message"]', scroller: '[data-testid="chat-scroll-container"]' },
@@ -31,6 +32,9 @@
     const candidates = new Set(nodes);
     nodes = nodes.filter(node => {
       if (node.closest('[data-chat-export-ui]')) return false;
+      if (provider.id === 'chatgpt' && node.closest('[data-transcript-key^="chatgpt-reasoning-group-"]')) {
+        if (!settings.includeThoughts || node.closest('[aria-hidden="true"],[hidden]')) return false;
+      }
       for (let parent = node.parentElement; parent; parent = parent.parentElement) if (candidates.has(parent)) return false;
       return true;
     });
@@ -40,7 +44,7 @@
         case 'chatgpt':
           role = node.getAttribute('data-message-author-role') || (node.matches('[data-user-message-bubble],.bg-user-message') ? 'user' : 'assistant');
           body = node.querySelector('.markdown,[data-markdown-text-style="assistant-message"],.whitespace-pre-wrap') || node;
-          row = node.closest('[data-virtualized-turn],[data-turn-key]') ||
+          row = node.closest(provider.virtualRow) || node.closest('[data-turn-key]') ||
             node.closest('[data-chatgpt-search-unit-key],[data-testid^="conversation-turn"],article') || node;
           break;
         case 'claude':
@@ -94,7 +98,7 @@
       if (provider.id === 'chatgpt') {
         const turnKey = node.closest('[data-turn-key]')?.getAttribute('data-turn-key');
         const transcriptKey = node.closest('[data-transcript-key]')?.getAttribute('data-transcript-key');
-        if (turnKey && /^(user|assistant)-message-/.test(transcriptKey || '')) {
+        if (turnKey && /^(user-message|assistant-message|chatgpt-reasoning-group)-/.test(transcriptKey || '')) {
           stableID = 'transcript:' + JSON.stringify([turnKey, transcriptKey]);
         }
       }
