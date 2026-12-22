@@ -169,6 +169,6 @@ The shared source separates provider adapters, semantic conversion, collection, 
 
 ## Project and browser icons
 
-The project, browser toolbar and extension-management icons share [favicon.svg](favicon.svg). Run `npm run icons` after changing that file, then reload the unpacked extension from the browser's extensions page. The generated PNGs cover 16, 32, 48 and 128 pixels and are committed with the extension.
+Look for the orange speech bubble with a download arrow. The project and browser icons share [favicon.svg](favicon.svg). Run `npm run icons` to regenerate the 16, 32, 48 and 128 pixel PNGs, then reload the unpacked extension from the browser's extensions page.
 
 Icon generation uses the existing Playwright development dependency and installed Chrome. Run `npm install` first if needed; `ICON_BROWSER_CHANNEL` can select another installed Playwright browser channel.
